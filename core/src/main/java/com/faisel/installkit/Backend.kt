@@ -3,9 +3,13 @@ package com.faisel.installkit
 import android.content.Context
 import android.content.IntentSender
 import android.content.pm.PackageInstaller
+import java.io.File
 
-interface SessionHost {
+interface InstallHost {
     val method: Method
+}
+
+interface SessionHost : InstallHost {
     val shellLevel: Boolean
     fun createSession(params: PackageInstaller.SessionParams): Int
     fun openSession(sessionId: Int): PackageInstaller.Session
@@ -14,11 +18,18 @@ interface SessionHost {
     fun addInstallFlags(params: PackageInstaller.SessionParams, flags: Int)
 }
 
+interface CommandHost : InstallHost {
+    fun install(packageName: String, apks: List<Pair<String, File>>, inherit: Boolean, flags: Int, onProgress: (Float) -> Unit): CommandResult
+    fun uninstall(packageName: String): CommandResult
+}
+
+data class CommandResult(val success: Boolean, val output: String)
+
 interface PrivilegedBackend {
     val method: Method
     fun isReady(context: Context): Boolean
     suspend fun prepare(context: Context): Boolean
-    suspend fun openHost(context: Context): SessionHost
+    suspend fun openHost(context: Context): InstallHost
 }
 
 object InstallFlags {

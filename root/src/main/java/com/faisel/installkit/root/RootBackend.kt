@@ -1,26 +1,16 @@
 package com.faisel.installkit.root
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.IntentSender
-import android.content.ServiceConnection
-import android.content.pm.PackageInstaller
-import android.os.IBinder
-import android.os.Process
+import com.faisel.installkit.CommandHost
+import com.faisel.installkit.CommandResult
+import com.faisel.installkit.InstallFlags
+import com.faisel.installkit.InstallHost
 import com.faisel.installkit.Method
 import com.faisel.installkit.PrivilegedBackend
-import com.faisel.installkit.SessionHost
-import com.faisel.installkit.privileged.ForwardedBinder
-import com.faisel.installkit.privileged.ForwardingBinder
-import com.faisel.installkit.privileged.PrivilegedHost
 import com.topjohnwu.superuser.Shell
-import com.topjohnwu.superuser.ipc.RootService
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
+import java.io.File
 
 class RootBackend : PrivilegedBackend {
 
@@ -32,64 +22,53 @@ class RootBackend : PrivilegedBackend {
         runCatching { Shell.getShell().isRoot }.getOrDefault(false)
     }
 
-    override suspend fun openHost(context: Context): SessionHost {
-        val remote = Connection.get(context)
-        val host = PrivilegedHost(context, Method.ROOT, true, { ForwardedBinder(it, remote) }, context.packageName)
-        return RootHost(context, host)
+    override suspend fun openHost(context: Context): InstallHost {
+        val shell = withContext(Dispatchers.IO) { Shell.getShell() }
+        if (!shell.isRoot) throw IllegalStateException("root was not granted")
+        return RootHost(context.packageName)
     }
 
-    private class RootHost(private val context: Context, private val inner: PrivilegedHost) : SessionHost by inner {
-        override fun uninstall(packageName: String, statusReceiver: IntentSender) {
-            try {
-                inner.uninstall(packageName, statusReceiver)
-            } catch (e: Exception) {
-                val r = Shell.cmd("pm uninstall '" + packageName.replace("'", "") + "'").exec()
-                val out = (r.out + r.err).joinToString("\n").trim()
-                val ok = r.isSuccess && out.contains("Success")
-                val fill = Intent()
-                    .putExtra(PackageInstaller.EXTRA_STATUS, if (ok) PackageInstaller.STATUS_SUCCESS else PackageInstaller.STATUS_FAILURE)
-                    .putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, out.ifEmpty { e.message })
-                    .putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, packageName)
-                statusReceiver.sendIntent(context, 0, fill, null, null)
-            }
-        }
-    }
+    private class RootHost(private val installer: String) : CommandHost {
+        override val method: Method = Method.ROOT
 
-    private object Connection {
-        @Volatile
-        private var binder: IBinder? = null
-
-        suspend fun get(context: Context): IBinder {
-            binder?.takeIf { it.isBinderAlive }?.let { return it }
-            val app = context.applicationContext
-            val b = withTimeoutOrNull(30_000) {
-                withContext(Dispatchers.Main) {
-                    suspendCancellableCoroutine<IBinder> { cont ->
-                        val intent = Intent(app, InstallKitRootService::class.java).putExtra(EXTRA_UID, Process.myUid())
-                        val conn = object : ServiceConnection {
-                            override fun onServiceConnected(name: ComponentName?, service: IBinder) {
-                                if (cont.isActive) cont.resume(service)
-                            }
-
-                            override fun onServiceDisconnected(name: ComponentName?) {
-                                binder = null
-                            }
-                        }
-                        RootService.bind(intent, conn)
-                    }
+        override fun install(
+            packageName: String,
+            apks: List<Pair<String, File>>,
+            inherit: Boolean,
+            flags: Int,
+            onProgress: (Float) -> Unit,
+        ): CommandResult {
+            val opts = StringBuilder("-i ").append(q(installer))
+            if (flags and InstallFlags.REPLACE_EXISTING != 0) opts.append(" -r")
+            if (flags and InstallFlags.REQUEST_DOWNGRADE != 0) opts.append(" -d")
+            if (flags and InstallFlags.ALLOW_TEST != 0) opts.append(" -t")
+            if (flags and InstallFlags.BYPASS_LOW_TARGET_SDK_BLOCK != 0) opts.append(" --bypass-low-target-sdk-block")
+            if (inherit) opts.append(" -p ").append(q(packageName))
+            val total = apks.sumOf { it.second.length() }
+            val create = run("pm install-create $opts -S $total")
+            val session = Regex("\\[(\\d+)]").find(create.output)?.groupValues?.get(1)
+                ?: return CommandResult(false, create.output.ifEmpty { "pm install-create failed" })
+            apks.forEachIndexed { i, (name, file) ->
+                val w = run("pm install-write -S ${file.length()} $session ${q(name)} ${q(file.absolutePath)}")
+                if (!w.success) {
+                    run("pm install-abandon $session")
+                    return CommandResult(false, w.output.ifEmpty { "pm install-write failed for $name" })
                 }
-            } ?: throw IllegalStateException("the root service did not start")
-            binder = b
-            return b
+                onProgress((i + 1f) / (apks.size + 1))
+            }
+            val commit = run("pm install-commit $session")
+            onProgress(1f)
+            return commit
         }
-    }
 
-    companion object {
-        internal const val EXTRA_UID = "com.faisel.installkit.root.UID"
-    }
-}
+        override fun uninstall(packageName: String): CommandResult = run("pm uninstall ${q(packageName)}")
 
-class InstallKitRootService : RootService() {
-    override fun onBind(intent: Intent): IBinder =
-        ForwardingBinder(intent.getIntExtra(RootBackend.EXTRA_UID, -1))
+        private fun run(cmd: String): CommandResult {
+            val r = Shell.cmd(cmd).exec()
+            val out = (r.out + r.err).joinToString("\n").trim()
+            return CommandResult(r.isSuccess && out.contains("Success"), out)
+        }
+
+        private fun q(s: String): String = "'" + s.replace("'", "'\\''") + "'"
+    }
 }

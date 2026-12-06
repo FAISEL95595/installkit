@@ -8,7 +8,6 @@ android {
 }
 
 dependencies {
-    api(project(":privileged"))
+    api(project(":core"))
     implementation(libs.libsu.core)
-    implementation(libs.libsu.service)
 }

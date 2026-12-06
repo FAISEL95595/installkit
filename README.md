@@ -11,7 +11,7 @@ An Android library that installs apps from any common package format, through wh
 | Artifact | What it adds | Min SDK |
 |---|---|---|
 | `core` | Formats, split selection, checks, normal / silent update / device owner / system install | 21 |
-| `privileged` | Shared hidden-API session layer used by the three modules below (pulled in automatically) | 21 |
+| `privileged` | Shared hidden-API session layer used by `shizuku` and `dhizuku` (pulled in automatically) | 21 |
 | `root` | Root through [libsu](https://github.com/topjohnwu/libsu) | 21 |
 | `shizuku` | [Shizuku](https://github.com/RikkaApps/Shizuku) and Sui | 24 |
 | `dhizuku` | [Dhizuku](https://github.com/iamr0s/Dhizuku) (shared device owner) | 23 |
@@ -59,7 +59,7 @@ when (result) {
 }
 
 kit.uninstall("com.example.app")
-kit.addSplits("com.example.app", InstallSource.of(languageSplitUri))
+kit.addSplits("com.example.app", InstallSource.of(languageSplitUri))   // installs every split given, unless splits = ... says otherwise
 ```
 
 Every call is a `suspend` function and runs its work on `Dispatchers.IO`.
@@ -83,7 +83,7 @@ Every call is a `suspend` function and runs its work on `Dispatchers.IO`.
 
 ### Normal installs and silent updates
 
-`NORMAL` uses a regular `PackageInstaller` session. On Android 12+ every session asks for `USER_ACTION_NOT_REQUIRED`, so **updates of apps this app installed** go through without a prompt when Android allows it (the app is the installer of record and the updated app targets a recent SDK). The library declares `UPDATE_PACKAGES_WITHOUT_USER_ACTION` for this.
+`NORMAL` uses a regular `PackageInstaller` session. On Android 12+ every session asks for `USER_ACTION_NOT_REQUIRED`, so **updates of apps this app installed** go through without a prompt when Android allows it (the app is the installer of record and the updated app targets a recent SDK). The library declares `UPDATE_PACKAGES_WITHOUT_USER_ACTION` for this. Android allows one silent update of the same app by the same installer every 30 seconds; a second update inside that window asks the user.
 
 When Android does ask the user:
 - if the app is in the foreground, the system confirmation screen is opened;
@@ -92,9 +92,8 @@ When Android does ask the user:
 
 ### Root, Shizuku, Dhizuku
 
-All three run the **same** `PackageInstaller` session code as a normal install, through a privileged binder (no `pm` text parsing), so results are structured in the same way.
-
-- Root uses a libsu `RootService` that forwards binder calls; it only accepts calls from the app's own UID.
+- Shizuku and Dhizuku run the **same** `PackageInstaller` session code as a normal install, through a privileged binder, so results are structured in the same way.
+- Root runs a `pm install-create` / `install-write` / `install-commit` session in a libsu root shell, with this app as the installer of record. Every step is checked, a failed write abandons the session, and `INSTALL_FAILED_*` codes are mapped to the same `InstallError` values. Split files are staged in the app's cache for the root shell to read.
 - Shizuku sessions run as the shell user (or as root when Shizuku runs as root). The Shizuku provider is added to your manifest by the module.
 - Dhizuku sessions run as the device owner app that Dhizuku provides.
 - `allowDowngrade`, `allowTestOnly` and `bypassLowTargetSdkBlock` (Android 14+) only work with root and Shizuku. Android may still refuse a downgrade of a non-debuggable app on production builds.

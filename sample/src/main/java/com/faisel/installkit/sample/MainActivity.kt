@@ -44,6 +44,9 @@ object Kit {
 
     fun get(context: Context): InstallKit =
         kit ?: synchronized(this) {
+            if (BuildConfig.DEBUG) runCatching {
+                Class.forName("com.topjohnwu.superuser.Shell").getField("enableVerboseLogging").setBoolean(null, true)
+            }
             kit ?: InstallKit(context.applicationContext, RootBackend(), ShizukuBackend(), DhizukuBackend()).also { kit = it }
         }
 }

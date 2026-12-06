@@ -1,1 +1,0 @@
--keep class com.faisel.installkit.root.InstallKitRootService { *; }

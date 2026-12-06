@@ -89,7 +89,7 @@ class InstallKit(context: Context, vararg backends: PrivilegedBackend) {
         return Method.NORMAL
     }
 
-    private suspend fun resolveHost(requested: Method): SessionHost {
+    private suspend fun resolveHost(requested: Method): InstallHost {
         val m = if (requested == Method.AUTO) autoMethod() else requested
         return when (m) {
             Method.NORMAL -> NativeHost(app, Method.NORMAL)
@@ -219,7 +219,8 @@ class InstallKit(context: Context, vararg backends: PrivilegedBackend) {
             if (inheritPackage != null && inheritPackage != pkg) {
                 return InstallResult.Failure(InstallError.CONFLICT, "the splits belong to $pkg, not $inheritPackage")
             }
-            val selection = SplitSelector.select(analysis.apks, Device.spec(app), opts.splits, inheritPackage != null)
+            val mode = if (inheritPackage != null && opts.splits is SplitSelection.Auto) SplitSelection.All else opts.splits
+            val selection = SplitSelector.select(analysis.apks, Device.spec(app), mode, inheritPackage != null)
             if (InstallError.NO_MATCHING_ABI in selection.problems) {
                 return InstallResult.Failure(InstallError.NO_MATCHING_ABI, "no native code split matches ${Device.spec(app).abis}")
             }
@@ -252,36 +253,11 @@ class InstallKit(context: Context, vararg backends: PrivilegedBackend) {
             }
 
             val host = resolveHost(opts.method)
-            val params = sessionParams(opts, host, pkg, chosen, staged, inheritPackage != null)
-            val label = opts.notificationLabel ?: pkg
-            val waiter = Waiter(pkg, false, label, opts.userActionHandler) {
-                progress(opts, Stage.WAITING_FOR_USER, 0f)
+            val result = when (host) {
+                is SessionHost -> installWithSession(host, opts, pkg, chosen, staged, inheritPackage != null)
+                is CommandHost -> installWithCommands(host, opts, pkg, chosen, staged, temp, inheritPackage != null)
+                else -> InstallResult.Failure(InstallError.METHOD_UNAVAILABLE, "unknown host ${host.javaClass.name}")
             }
-            val token = Registry.register(app, waiter)
-            var sessionId = -1
-            var committed = false
-            try {
-                sessionId = host.createSession(params)
-                host.openSession(sessionId).use { session ->
-                    write(session, chosen, staged, opts)
-                    session.commit(Registry.sender(app, token))
-                    committed = true
-                }
-            } catch (e: Throwable) {
-                if (!committed && sessionId > 0) runCatching { host.abandonSession(sessionId) }
-                Registry.unregister(app, token)
-                throw e
-            }
-            progress(opts, Stage.INSTALLING, 0f)
-            val event = try {
-                waiter.result.await()
-            } catch (e: CancellationException) {
-                runCatching { host.abandonSession(sessionId) }
-                throw e
-            } finally {
-                Registry.unregister(app, token)
-            }
-            val result = StatusMapper.toResult(event, pkg, host.method)
             if (result !is InstallResult.Success) return result
             if (!opts.copyObb || analysis.obbs.isEmpty()) return result
             progress(opts, Stage.COPYING_OBB, 0f)
@@ -303,6 +279,77 @@ class InstallKit(context: Context, vararg backends: PrivilegedBackend) {
             }
             return InstallResult.Success(pkg, host.method, copied)
         }
+    }
+
+    private suspend fun installWithSession(
+        host: SessionHost,
+        opts: InstallOptions,
+        pkg: String,
+        chosen: List<Classified>,
+        staged: Map<Entry, File>,
+        inherit: Boolean,
+    ): InstallResult {
+        val params = sessionParams(opts, host, pkg, chosen, staged, inherit)
+        val label = opts.notificationLabel ?: pkg
+        val waiter = Waiter(pkg, false, label, opts.userActionHandler) {
+            progress(opts, Stage.WAITING_FOR_USER, 0f)
+        }
+        val token = Registry.register(app, waiter)
+        var sessionId = -1
+        var committed = false
+        try {
+            sessionId = host.createSession(params)
+            host.openSession(sessionId).use { session ->
+                write(session, chosen, staged, opts)
+                session.commit(Registry.sender(app, token))
+                committed = true
+            }
+        } catch (e: Throwable) {
+            if (!committed && sessionId > 0) runCatching { host.abandonSession(sessionId) }
+            Registry.unregister(app, token)
+            throw e
+        }
+        progress(opts, Stage.INSTALLING, 0f)
+        val event = try {
+            waiter.result.await()
+        } catch (e: CancellationException) {
+            runCatching { host.abandonSession(sessionId) }
+            throw e
+        } finally {
+            Registry.unregister(app, token)
+        }
+        return StatusMapper.toResult(event, pkg, host.method)
+    }
+
+    private fun installWithCommands(
+        host: CommandHost,
+        opts: InstallOptions,
+        pkg: String,
+        chosen: List<Classified>,
+        staged: MutableMap<Entry, File>,
+        temp: File,
+        inherit: Boolean,
+    ): InstallResult {
+        val used = HashSet<String>()
+        val files = chosen.mapIndexed { i, cl ->
+            val entry = cl.candidate.entry
+            val file = staged[entry] ?: entry.file ?: stage(entry, temp).also { staged[entry] = it }
+            progress(opts, Stage.WRITING, (i + 1f) / chosen.size)
+            uniqueName(cl, used) to file
+        }
+        var flags = InstallFlags.REPLACE_EXISTING
+        if (opts.allowDowngrade) flags = flags or InstallFlags.REQUEST_DOWNGRADE
+        if (opts.allowTestOnly) flags = flags or InstallFlags.ALLOW_TEST
+        if (opts.bypassLowTargetSdkBlock && Build.VERSION.SDK_INT >= 34) flags = flags or InstallFlags.BYPASS_LOW_TARGET_SDK_BLOCK
+        progress(opts, Stage.INSTALLING, 0f)
+        val r = host.install(pkg, files, inherit, flags) { f -> progress(opts, Stage.INSTALLING, f) }
+        return commandResult(r, pkg, host.method)
+    }
+
+    private fun commandResult(r: CommandResult, pkg: String, method: Method): InstallResult {
+        if (r.success) return InstallResult.Success(pkg, method)
+        val event = com.faisel.installkit.internal.StatusEvent(PackageInstaller.STATUS_FAILURE, r.output, pkg, 0)
+        return InstallResult.Failure(StatusMapper.error(event), r.output, method, PackageInstaller.STATUS_FAILURE)
     }
 
     private fun sessionParams(
@@ -396,6 +443,15 @@ class InstallKit(context: Context, vararg backends: PrivilegedBackend) {
         } catch (e: InstallKitException) {
             return InstallResult.Failure(e.error, e.message)
         }
+        if (host is CommandHost) {
+            val r = host.uninstall(packageName)
+            val result = commandResult(r, packageName, host.method)
+            if (result is InstallResult.Failure && (r.output.contains("not installed", true) || r.output.contains("Unknown package", true))) {
+                return result.copy(error = InstallError.NOT_INSTALLED)
+            }
+            return result
+        }
+        if (host !is SessionHost) return InstallResult.Failure(InstallError.METHOD_UNAVAILABLE, "unknown host")
         val waiter = Waiter(packageName, true, opts.notificationLabel ?: packageName, opts.userActionHandler) {}
         val token = Registry.register(app, waiter)
         try {
