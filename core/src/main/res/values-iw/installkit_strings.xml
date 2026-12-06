@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="installkit_channel_name">התקנת אפליקציות</string>
+    <string name="installkit_confirm_install_title">אישור התקנה</string>
+    <string name="installkit_confirm_install_text">לחץ כדי להמשיך בהתקנה של %1$s</string>
+    <string name="installkit_confirm_uninstall_title">אישור הסרה</string>
+    <string name="installkit_confirm_uninstall_text">לחץ כדי להמשיך בהסרה של %1$s</string>
+</resources>

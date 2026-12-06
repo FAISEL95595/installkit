@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="installkit_channel_name">App installation</string>
+    <string name="installkit_confirm_install_title">Confirm installation</string>
+    <string name="installkit_confirm_install_text">Tap to continue installing %1$s</string>
+    <string name="installkit_confirm_uninstall_title">Confirm removal</string>
+    <string name="installkit_confirm_uninstall_text">Tap to continue removing %1$s</string>
+</resources>

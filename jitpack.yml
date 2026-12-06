@@ -1,0 +1,4 @@
+jdk:
+  - openjdk17
+install:
+  - ./gradlew --no-daemon -x test :core:publishToMavenLocal :privileged:publishToMavenLocal :root:publishToMavenLocal :shizuku:publishToMavenLocal :dhizuku:publishToMavenLocal

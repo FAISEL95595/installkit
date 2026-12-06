@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">InstallKit sample</string>
+    <string name="method">Install method</string>
+    <string name="pick">Choose package file(s)</string>
+    <string name="install">Install</string>
+    <string name="uninstall">Uninstall</string>
+    <string name="package_hint">Package name</string>
+    <string name="prepare">Request access for the method</string>
+    <string name="refresh">Refresh capabilities</string>
+    <string name="all_splits">Install all splits</string>
+    <string name="downgrade">Allow downgrade (root / Shizuku)</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">דוגמת InstallKit</string>
+    <string name="method">דרך ההתקנה</string>
+    <string name="pick">בחירת קובץ (או כמה חלקים)</string>
+    <string name="install">התקנה</string>
+    <string name="uninstall">הסרה</string>
+    <string name="package_hint">שם חבילה</string>
+    <string name="prepare">בקשת גישה לדרך שנבחרה</string>
+    <string name="refresh">רענון יכולות</string>
+    <string name="all_splits">להתקין את כל החלקים</string>
+    <string name="downgrade">לאפשר גרסה ישנה (רוט / שיזוקו)</string>
+</resources>
