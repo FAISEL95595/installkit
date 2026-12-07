@@ -111,7 +111,7 @@ The format is detected from the content, not the file name.
 
 `SplitSelection.Auto()` (default) installs the base, all feature splits, and for each of them the best ABI, the closest screen density and the device languages. `SplitSelection.Auto(Languages.ALL)`, `SplitSelection.All` and `SplitSelection.Only(names)` change that. Files are streamed from the archive into the session; nothing is extracted twice.
 
-OBB copy needs "Install unknown apps" allowed on Android 11+, and `WRITE_EXTERNAL_STORAGE` granted on Android 10 and below. If the copy fails the result is `OBB_COPY_FAILED` with `installed = true`.
+OBB copy needs `WRITE_EXTERNAL_STORAGE` granted on Android 10 and below, and "Install unknown apps" allowed on Android 13+. On Android 11 and 12 Android may refuse installer apps write access to another app's OBB folder; with the `root` method the files are then copied through the root shell. If the copy still fails the result is `OBB_COPY_FAILED` with `installed = true`, so the app is installed and only the OBB is missing.
 
 ## Results
 
@@ -128,6 +128,21 @@ Each request waits for its own session result. If the app process dies while wai
 ## Permissions added to your manifest
 
 `REQUEST_INSTALL_PACKAGES`, `REQUEST_DELETE_PACKAGES`, `UPDATE_PACKAGES_WITHOUT_USER_ACTION`, `ENFORCE_UPDATE_OWNERSHIP`, `POST_NOTIFICATIONS`. Remove any of them with `tools:node="remove"` if you do not need it. To read the installed version of other apps on Android 11+, your app needs package visibility (`QUERY_ALL_PACKAGES` or `<queries>`).
+
+## Tested
+
+Every release runs 37 end-to-end checks per Android version on clean emulators (Android 9 to 15): normal install with the system dialog, silent update, downgrade and signature-mismatch refusals, SHA-256 and signer checks, XAPK with OBB, bundletool APKS, adding a split, the system-app guard, uninstall, the background notification, and install / update / uninstall through root, Shizuku, device owner and Dhizuku.
+
+| Android | 9 | 10 | 11 | 12 | 13 | 14 | 15 |
+|---|---|---|---|---|---|---|---|
+| Passed | 37/37 | 37/37 | 35/37 | 35/37 | 37/37 | 37/37 | 37/37 |
+
+The four misses on 11 and 12 are the OBB limitation described above (normal and device-owner methods; root copies the OBB). Android 16 and 17 are not covered by the emulator run yet.
+
+Behaviour found while testing, handled by the library:
+- Android 9 does not fill `signingInfo` for archive files; signers are read through the older API there.
+- Android 12 fails to add a split to an installed app when the user has to confirm (`Failed to link base.apk`). On Android 12, `addSplits` therefore reinstalls the installed files together with the new split.
+- Android allows one silent update per app and installer every 30 seconds.
 
 ## Sample app
 

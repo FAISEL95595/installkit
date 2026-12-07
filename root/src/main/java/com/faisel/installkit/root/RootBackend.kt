@@ -63,6 +63,18 @@ class RootBackend : PrivilegedBackend {
 
         override fun uninstall(packageName: String): CommandResult = run("pm uninstall ${q(packageName)}")
 
+        override fun copyObb(source: File, packageName: String, fileName: String): CommandResult {
+            val user = android.os.Process.myUid() / 100000
+            val dir = if (android.os.Build.VERSION.SDK_INT >= 30) "/data/media/$user/Android/obb/$packageName" else "/data/media/obb/$packageName"
+            val target = "$dir/$fileName"
+            val r = Shell.cmd(
+                "mkdir -p ${q(dir)} && cat ${q(source.absolutePath)} > ${q("$target.part")} && mv -f ${q("$target.part")} ${q(target)} " +
+                    "&& chown -R 1023:1079 ${q(dir)} && chmod 2771 ${q(dir)} && chmod 660 ${q(target)} && echo Success"
+            ).exec()
+            val out = (r.out + r.err).joinToString("\n").trim()
+            return CommandResult(r.isSuccess && out.contains("Success"), out)
+        }
+
         private fun run(cmd: String): CommandResult {
             val r = Shell.cmd(cmd).exec()
             val out = (r.out + r.err).joinToString("\n").trim()

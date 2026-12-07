@@ -5,6 +5,9 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
 import com.faisel.installkit.internal.Analyzer
+import com.faisel.installkit.internal.ApkCandidate
+import com.faisel.installkit.internal.FileEntry
+import com.faisel.installkit.internal.ManifestReader
 import com.faisel.installkit.internal.Classified
 import com.faisel.installkit.internal.Device
 import com.faisel.installkit.internal.Entry
@@ -228,8 +231,15 @@ class InstallKit(context: Context, vararg backends: PrivilegedBackend) {
                 val need = selection.chosen.maxOf { it.candidate.manifest.minSdk }
                 return InstallResult.Failure(InstallError.SDK_TOO_LOW, "needs API $need, device is ${Build.VERSION.SDK_INT}")
             }
-            val chosen = selection.chosen
+            var chosen = selection.chosen
             if (chosen.isEmpty()) return InstallResult.Failure(InstallError.INVALID, "nothing to install")
+            var inherit = inheritPackage != null
+            if (inherit && Build.VERSION.SDK_INT in 31..32) {
+                mergeWithInstalled(pkg, chosen)?.let {
+                    chosen = it
+                    inherit = false
+                }
+            }
 
             progress(opts, Stage.VERIFYING, 0f)
             val staged = HashMap<Entry, File>()
@@ -254,8 +264,8 @@ class InstallKit(context: Context, vararg backends: PrivilegedBackend) {
 
             val host = resolveHost(opts.method)
             val result = when (host) {
-                is SessionHost -> installWithSession(host, opts, pkg, chosen, staged, inheritPackage != null)
-                is CommandHost -> installWithCommands(host, opts, pkg, chosen, staged, temp, inheritPackage != null)
+                is SessionHost -> installWithSession(host, opts, pkg, chosen, staged, inherit)
+                is CommandHost -> installWithCommands(host, opts, pkg, chosen, staged, temp, inherit)
                 else -> InstallResult.Failure(InstallError.METHOD_UNAVAILABLE, "unknown host ${host.javaClass.name}")
             }
             if (result !is InstallResult.Success) return result
@@ -274,11 +284,34 @@ class InstallKit(context: Context, vararg backends: PrivilegedBackend) {
                     copied++
                     progress(opts, Stage.COPYING_OBB, copied.toFloat() / analysis.obbs.size)
                 } catch (e: Exception) {
-                    return InstallResult.Failure(InstallError.OBB_COPY_FAILED, "${obb.target}: ${e.message}", host.method, installed = true)
+                    val viaHost = (host as? CommandHost)?.let { ch ->
+                        val f = stage(obb.entry, temp)
+                        ch.copyObb(f, pkg, obb.target.substringAfterLast('/')).also { f.delete() }
+                    }
+                    if (viaHost?.success == true) {
+                        copied++
+                        continue
+                    }
+                    val hint = if (Build.VERSION.SDK_INT in 30..32) " (Android 11-12 lets installer apps write OBB files only on some devices; use root or copy it another way)" else ""
+                    return InstallResult.Failure(InstallError.OBB_COPY_FAILED, "${obb.target}: ${e.message}$hint", host.method, installed = true)
                 }
             }
             return InstallResult.Success(pkg, host.method, copied)
         }
+    }
+
+    private fun mergeWithInstalled(pkg: String, newOnes: List<Classified>): List<Classified>? {
+        val ai = runCatching { app.packageManager.getApplicationInfo(pkg, 0) }.getOrNull() ?: return null
+        val newNames = newOnes.map { it.name }.toSet()
+        val existing = (listOf(ai.sourceDir) + ai.splitSourceDirs.orEmpty()).map { path ->
+            val f = File(path)
+            if (!f.canRead()) return null
+            val e = FileEntry(f)
+            val m = runCatching { ManifestReader.read(e) }.getOrNull() ?: return null
+            SplitSelector.classify(ApkCandidate(e, m))
+        }.filter { it.name !in newNames }
+        if (existing.none { it.kind == SplitKind.BASE }) return null
+        return existing + newOnes
     }
 
     private suspend fun installWithSession(

@@ -86,19 +86,21 @@ internal object Device {
     @Suppress("DEPRECATION")
     fun signers(info: PackageInfo?): List<String> {
         if (info == null) return emptyList()
-        val sigs = if (Build.VERSION.SDK_INT >= 28) {
-            val si = info.signingInfo ?: return emptyList()
-            if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory?.let { h -> h.takeLast(1).toTypedArray() }
+        val modern = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.let { si ->
+                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory?.takeLast(1)?.toTypedArray()
+            }
         } else {
-            info.signatures
+            null
         }
+        val sigs = modern?.takeIf { it.isNotEmpty() } ?: info.signatures
         return sigs.orEmpty().map { sha256(it.toByteArray()) }.distinct()
     }
 
     @SuppressLint("PackageManagerGetSignatures")
     @Suppress("DEPRECATION")
     fun archiveInfo(context: Context, file: File): PackageInfo? {
-        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES else PackageManager.GET_SIGNATURES
         val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, flags) ?: return null
         info.applicationInfo?.let {
             it.sourceDir = file.absolutePath

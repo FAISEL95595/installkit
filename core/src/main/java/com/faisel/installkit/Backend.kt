@@ -21,6 +21,7 @@ interface SessionHost : InstallHost {
 interface CommandHost : InstallHost {
     fun install(packageName: String, apks: List<Pair<String, File>>, inherit: Boolean, flags: Int, onProgress: (Float) -> Unit): CommandResult
     fun uninstall(packageName: String): CommandResult
+    fun copyObb(source: File, packageName: String, fileName: String): CommandResult = CommandResult(false, "not supported")
 }
 
 data class CommandResult(val success: Boolean, val output: String)
